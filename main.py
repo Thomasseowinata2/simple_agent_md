@@ -282,6 +282,15 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    # Other windows' titles are arbitrary text and get printed in diagnostics.
+    # A legacy console codepage raises UnicodeEncodeError on anything outside
+    # it, which would otherwise crash the window listing when the game is not
+    # running -- exactly when that listing is wanted.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     winapi.enable_dpi_awareness()
     hwnd = resolve_window(args)
 
