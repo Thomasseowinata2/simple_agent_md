@@ -136,16 +136,54 @@ question in either direction, and no amount of input shaping would. That is a
 judgement call about your own account, and it is yours to make — this
 document is only here so the call is made with accurate information.
 
-If you would rather send input exactly the way the original did, use:
+If you would rather send input exactly the way the original did, see the two
+modes below.
+
+## Two input modes
+
+Both watch the game the same way, through background capture, so in neither
+mode does the window need to be visible. They differ only in how input is
+delivered.
 
 ```powershell
-python main.py --mode foreground
+python main.py                     # background (default)
 ```
 
-That brings the game to the front and drives the real mouse and keyboard
-through PyAutoGUI, identical to the first version. You still keep the
-background capture, so the agent can watch the game while it is covered; it
-only takes the foreground at the moment it needs to click.
+```powershell
+python main.py --mode foreground   # input exactly as the original sent it
+```
+
+| | `background` | `foreground` |
+| --- | --- | --- |
+| how input is sent | posted to the window | real `SendInput`, as the original did |
+| your keyboard focus | never taken | borrowed ~0.55s per action, then handed back |
+| the mouse pointer | borrowed ~0.1s per click | borrowed for the action, then put back |
+| tells the game it is focused when it is not | yes | no |
+| visible to low-level input hooks | no | yes, flagged injected |
+| game must be visible | no | no |
+
+**background** is the smoother one to actually use. Your typing is never
+interrupted, because the foreground window genuinely never changes. The cost
+is the focus message described above.
+
+**foreground** keeps client-side behaviour identical to the first version of
+this project: the game really is the active window at the moment it is
+clicked, and nothing untrue is posted at it. The agent brings it forward,
+acts, and returns your window, so you still do not have to keep the game on
+screen -- but for about half a second per action the game owns the keyboard,
+and anything you type in that window lands in the game.
+
+A real click goes wherever the pointer is, so foreground mode refuses to act
+unless the game genuinely holds the foreground. If activation is refused --
+Windows can block it -- the action is skipped and logged rather than clicked
+into whatever you were using:
+
+```
+skipped click at (964,1056): could not bring the game forward (nothing was clicked)
+```
+
+`--no-restore-focus` keeps the game in front after acting, which is the
+original behaviour if you would rather it just took over.
 
 ## Checking it works
 
@@ -176,12 +214,13 @@ Runs the real loop and prints what it would click, without sending anything.
 
 | flag | meaning |
 | --- | --- |
-| `--mode foreground` | old behaviour: bring the game to the front and drive the real mouse |
+| `--mode foreground` | real mouse and keyboard, as the original sent it; focus is borrowed per action |
 | `--interval 2.0` | seconds between scans |
 | `--dry-run` | match and report, send no input |
 | `--probe` | diagnose capture and matching, then exit |
 | `--hover-test X Y` | check that background input reaches the game |
 | `--no-restore-cursor` | leave the pointer at the click point |
+| `--no-restore-focus` | foreground mode: keep the game in front after acting |
 | `--show-cursor` | include the mouse cursor in captured frames |
 | `--border` | keep the capture highlight drawn around the window |
 | `--window-title`, `--window-class` | how to find the window |

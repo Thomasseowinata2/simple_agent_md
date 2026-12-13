@@ -25,6 +25,7 @@ import ctypes.wintypes as wt
 import random
 import time
 
+import winapi
 from winapi import client_origin_on_screen, user32
 
 WM_ACTIVATE = 0x0006
@@ -167,52 +168,159 @@ class BackgroundInput:
 
 
 class ForegroundInput:
-    """The old behaviour: focus the window and drive the real mouse.
+    """The original approach: real mouse and keyboard, game in front.
 
-    Always works, but takes the machine over -- the game must be in front.
-    Kept as a fallback for setups where the background path comes up empty.
+    Input goes through PyAutoGUI's SendInput exactly as the first version of
+    this project did, so nothing synthetic is posted at the window and the
+    game's focus state is genuine.
+
+    What is new is that the foreground is only *borrowed*. The agent still
+    watches the game through background capture, so the window can sit behind
+    your browser; when it needs to act it brings the game forward, acts, and
+    puts your window straight back. That is roughly a fifth of a second per
+    click rather than the game owning the screen the whole session.
+
+    A real click goes wherever the cursor is, so if focus does not actually
+    land on the game the action is abandoned rather than clicked blind into
+    whatever you were using.
     """
 
     name = "foreground"
 
-    def __init__(self, hwnd, delay_range=(0.1, 0.2), restore_cursor=False,
-                 settle=0.06):
-        import pyautogui
+    def __init__(self, hwnd, delay_range=(0.1, 0.2), restore_cursor=True,
+                 restore_focus=True, settle=0.18):
+        import pyautogui   # only this mode needs the GUI stack
         self._gui = pyautogui
         self._gui.FAILSAFE = False
+        self._gui.PAUSE = 0
         self.hwnd = hwnd
         self.delay_range = delay_range
+        self.restore_cursor = restore_cursor
+        self.restore_focus = restore_focus
+        # How long to let the window actually come forward before acting.
+        self.settle = settle
+        self.skipped = 0
 
     def _pause(self):
         time.sleep(random.uniform(*self.delay_range))
-
-    def _focus(self):
-        if user32.GetForegroundWindow() != self.hwnd:
-            user32.SetForegroundWindow(wt.HWND(self.hwnd))
-            time.sleep(0.15)
 
     def _to_screen(self, x, y):
         ox, oy = client_origin_on_screen(self.hwnd)
         return ox + int(x), oy + int(y)
 
-    def claim_focus(self):
-        self._focus()
+    # -- focus ---------------------------------------------------------------
+    def _wait_for_foreground(self, hwnd, deadline):
+        """Wait until `hwnd` is genuinely the foreground window."""
+        while time.monotonic() < deadline:
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+            time.sleep(0.02)
+        return user32.GetForegroundWindow() == hwnd
 
+    def _activate(self, hwnd):
+        """Bring a window forward, working around the foreground lock.
+
+        Windows refuses SetForegroundWindow from a process the user has not
+        interacted with recently, which affects giving your window back just
+        as much as taking the game. Briefly attaching to the current
+        foreground thread's input queue lifts that restriction; it is ordinary
+        window management and touches no process memory.
+        """
+        if user32.GetForegroundWindow() == hwnd:
+            return True
+        user32.SetForegroundWindow(wt.HWND(hwnd))
+        if self._wait_for_foreground(hwnd, time.monotonic() + 0.3):
+            return True
+
+        ours = winapi.current_thread_id()
+        theirs = winapi.window_thread_id(user32.GetForegroundWindow())
+        if theirs and theirs != ours:
+            user32.AttachThreadInput(ours, theirs, True)
+            try:
+                user32.SetForegroundWindow(wt.HWND(hwnd))
+                user32.BringWindowToTop(wt.HWND(hwnd))
+            finally:
+                user32.AttachThreadInput(ours, theirs, False)
+        return self._wait_for_foreground(hwnd, time.monotonic() + 0.4)
+
+    def _borrow(self):
+        """Take the foreground. Returns (ok, window_to_restore, cursor)."""
+        previous = user32.GetForegroundWindow()
+        cursor = cursor_position() if self.restore_cursor else None
+        if previous == self.hwnd:
+            previous = None
+        ok = self._activate(self.hwnd)
+        if ok:
+            time.sleep(self.settle)
+        return ok, previous, cursor
+
+    def _give_back(self, previous, cursor):
+        if cursor is not None:
+            user32.SetCursorPos(*cursor)
+        if self.restore_focus and previous and user32.IsWindow(previous):
+            self._activate(previous)
+
+    def _abandon(self, what):
+        self.skipped += 1
+        print(f"  skipped {what}: could not bring the game forward "
+              f"(nothing was clicked)")
+
+    def claim_focus(self):
+        self._activate(self.hwnd)
+
+    # -- public API ----------------------------------------------------------
     def move(self, x, y):
-        self._focus()
-        self._gui.moveTo(*self._to_screen(x, y))
+        ok, previous, cursor = self._borrow()
+        if not ok:
+            self._abandon("move")
+            return
+        try:
+            self._gui.moveTo(*self._to_screen(x, y))
+        finally:
+            self._give_back(previous, cursor)
 
     def click(self, x, y, button="left"):
-        self._focus()
-        self._pause()
-        self._gui.click(*self._to_screen(x, y), button=button)
+        ok, previous, cursor = self._borrow()
+        if not ok:
+            self._abandon(f"click at ({int(x)},{int(y)})")
+            return
+        try:
+            # Never send a real click unless the game truly has the foreground.
+            if user32.GetForegroundWindow() != self.hwnd:
+                self._abandon(f"click at ({int(x)},{int(y)})")
+                return
+            self._pause()
+            self._gui.click(*self._to_screen(x, y), button=button)
+            time.sleep(0.05)
+        finally:
+            self._give_back(previous, cursor)
 
     def press(self, key):
-        self._focus()
-        self._gui.press(key)
+        ok, previous, cursor = self._borrow()
+        if not ok:
+            self._abandon(f"key {key!r}")
+            return
+        try:
+            if user32.GetForegroundWindow() != self.hwnd:
+                self._abandon(f"key {key!r}")
+                return
+            self._gui.press(key)
+            time.sleep(0.05)
+        finally:
+            self._give_back(previous, cursor)
 
 
 def make_input(hwnd, mode="background", delay_range=(0.1, 0.2),
-               restore_cursor=True):
-    cls = ForegroundInput if mode == "foreground" else BackgroundInput
-    return cls(hwnd, delay_range=delay_range, restore_cursor=restore_cursor)
+               restore_cursor=True, restore_focus=True):
+    """Build the input backend for `mode`.
+
+    background -- posts input at the window; your focus is never taken.
+    foreground -- real SendInput like the original version, borrowing the
+                  foreground for each action and handing it back.
+    """
+    if mode == "foreground":
+        return ForegroundInput(hwnd, delay_range=delay_range,
+                               restore_cursor=restore_cursor,
+                               restore_focus=restore_focus)
+    return BackgroundInput(hwnd, delay_range=delay_range,
+                           restore_cursor=restore_cursor)

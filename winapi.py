@@ -177,6 +177,14 @@ def find_window(title=None, class_name=None, exe=None):
     return best
 
 
+def current_thread_id():
+    return ctypes.WinDLL("kernel32", use_last_error=True).GetCurrentThreadId()
+
+
+def window_thread_id(hwnd):
+    return user32.GetWindowThreadProcessId(hwnd, None)
+
+
 def is_minimized(hwnd):
     return bool(user32.IsIconic(hwnd))
 

@@ -255,7 +255,11 @@ def build_parser():
                              "which window class and title make unnecessary")
     parser.add_argument("--mode", choices=("background", "foreground"),
                         default="background",
-                        help="background keeps your focus where it is (default)")
+                        help="background: input is posted at the window and "
+                             "your focus is never taken (default). foreground: "
+                             "real mouse and keyboard exactly like the original "
+                             "version, borrowing the foreground per action and "
+                             "handing it straight back")
     parser.add_argument("--interval", type=float, default=CYCLE_DELAY,
                         help="seconds between scans (default: %(default)s)")
     parser.add_argument("--dry-run", action="store_true",
@@ -266,6 +270,9 @@ def build_parser():
                         help="check that background input reaches the game")
     parser.add_argument("--no-restore-cursor", action="store_true",
                         help="leave the cursor at the click point")
+    parser.add_argument("--no-restore-focus", action="store_true",
+                        help="foreground mode: keep the game in front after "
+                             "acting instead of giving your window back")
     parser.add_argument("--show-cursor", action="store_true",
                         help="include the mouse cursor in captured frames")
     parser.add_argument("--border", action="store_true",
@@ -287,7 +294,8 @@ def main(argv=None):
         return 1
 
     inputs = make_input(hwnd, mode=args.mode,
-                        restore_cursor=not args.no_restore_cursor)
+                        restore_cursor=not args.no_restore_cursor,
+                        restore_focus=not args.no_restore_focus)
     try:
         if args.probe:
             probe(hwnd, capture)
@@ -300,10 +308,16 @@ def main(argv=None):
         print("Limbus auto-battle agent")
         print(f"  window  : hwnd {hwnd} ({winapi.client_size(hwnd)[0]}x"
               f"{winapi.client_size(hwnd)[1]})")
-        print(f"  input   : {inputs.name}"
-              + ("  (your focus stays where it is; the cursor is borrowed "
-                 "for a moment per click)" if inputs.name == "background"
-                 else "  (the game will be brought to the front)"))
+        if inputs.name == "background":
+            detail = ("  (posted at the window; your focus is never taken, "
+                      "the cursor is borrowed for ~0.1s per click)")
+        elif args.no_restore_focus:
+            detail = "  (real input; the game is brought to the front and kept there)"
+        else:
+            detail = ("  (real input, as the original version sent it; the game "
+                      "is brought forward for about half a second per action, "
+                      "then your window is handed back)")
+        print(f"  input   : {inputs.name}{detail}")
         if args.dry_run:
             print("  dry run : no input will be sent")
         print("  Alt-tab away freely. Keep the window open and not minimized.")
