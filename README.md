@@ -74,6 +74,79 @@ menus with the window sitting behind another application.
 - **Don't resize the game window.** The templates in `templates/` were cropped
   at the current client size (1920x1171) and matching is not scale-invariant.
 
+## What it does and does not touch
+
+Everything here stays outside the game process. It reads pixels the compositor
+has already drawn and sends input through documented Win32 calls. Nothing
+reads or writes the game's memory, and nothing modifies the game.
+
+Not used anywhere in this project, and easy to check with
+`grep -i` over the `.py` files:
+
+| technique | used? |
+| --- | --- |
+| `ReadProcessMemory` / `WriteProcessMemory` | no |
+| DLL injection, `CreateRemoteThread`, `VirtualAllocEx` | no |
+| `SetWindowsHookEx` or any input hook | no |
+| function detours, patching, trainers | no |
+| kernel drivers | no |
+| reading or altering network traffic | no |
+| modifying game files or assets | no |
+| debugger attachment (`DebugActiveProcess`) | no |
+
+What *is* used, in full:
+
+| call | what it does |
+| --- | --- |
+| `Windows.Graphics.Capture` | asks the desktop compositor for frames of a window — the same API OBS and Xbox Game Bar use |
+| `D3D11CreateDevice`, `CopyResource`, `Map` | copies that frame out of the GPU so OpenCV can look at it |
+| `EnumWindows`, `GetWindowText`, `GetClassName` | finds the window |
+| `GetClientRect`, `ClientToScreen`, `DwmGetWindowAttribute` | works out where the window is |
+| `SetCursorPos` / `GetCursorPos` | moves the ordinary mouse pointer and puts it back |
+| `PostMessage` | posts input to the window's message queue |
+
+`PostMessage` and `SetCursorPos` are ordinary, unprivileged calls that any
+program can make against any window; they need no special permission and give
+no access to the process behind the window.
+
+The one call that touched the game *process* rather than its window was
+`OpenProcess`, used to read the executable name when matching the window. It
+is off by default now — window class plus title identifies the window on its
+own. It only runs if you pass `--exe`, and even then it asks for
+`PROCESS_QUERY_LIMITED_INFORMATION`, which cannot read memory.
+
+### The honest caveat
+
+Background mode posts `WM_ACTIVATE` and friends to tell the game it is
+focused when Windows says otherwise. That is not invasive — it is a normal
+window message, and the game's own code decides what to do with it — but it
+is a claim that is not literally true, and a game could notice the mismatch
+by comparing against `GetForegroundWindow`.
+
+It is worth being clear that the original version was not "undetectable"
+either. PyAutoGUI sends input through `SendInput`, which Windows tags with
+`LLMHF_INJECTED` precisely so that software can tell it from a real device.
+Both versions are synthetic input; neither is indistinguishable from a person
+at a keyboard.
+
+So the thing that carries risk is **automating the game at all**, which is
+what the project did from its first commit and what Project Moon's terms of
+service speak to. Swapping `SendInput` for `PostMessage` does not change that
+question in either direction, and no amount of input shaping would. That is a
+judgement call about your own account, and it is yours to make — this
+document is only here so the call is made with accurate information.
+
+If you would rather send input exactly the way the original did, use:
+
+```powershell
+python main.py --mode foreground
+```
+
+That brings the game to the front and drives the real mouse and keyboard
+through PyAutoGUI, identical to the first version. You still keep the
+background capture, so the agent can watch the game while it is covered; it
+only takes the foreground at the moment it needs to click.
+
 ## Checking it works
 
 ```powershell
@@ -111,7 +184,8 @@ Runs the real loop and prints what it would click, without sending anything.
 | `--no-restore-cursor` | leave the pointer at the click point |
 | `--show-cursor` | include the mouse cursor in captured frames |
 | `--border` | keep the capture highlight drawn around the window |
-| `--window-title`, `--window-class`, `--exe` | how to find the window |
+| `--window-title`, `--window-class` | how to find the window |
+| `--exe` | also match the executable name; opens a process handle, off by default |
 
 `--mode foreground` is the fallback if a future game update stops honouring
 the spoofed focus messages. It always works, but it takes the machine over.

@@ -97,7 +97,15 @@ def window_class(hwnd):
 
 
 def process_name(hwnd):
-    """Executable name of the process owning `hwnd`, lowercased."""
+    """Executable name of the process owning `hwnd`, lowercased.
+
+    Opt-in only, and not used unless you pass --exe. It is the one call in
+    this project that touches the game *process* rather than just its window,
+    so it is kept off the default path. The access right requested is
+    PROCESS_QUERY_LIMITED_INFORMATION, which cannot read process memory --
+    that would need PROCESS_VM_READ, which is never requested anywhere here.
+    Matching on window class plus title is enough to identify the window.
+    """
     pid = wt.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if not pid.value:
@@ -139,6 +147,10 @@ def find_window(title=None, class_name=None, exe=None):
     tab about the game will happily match first. So candidates are scored:
     an executable match beats a class match, which beats an exact title, which
     beats a substring. `exe` and `class_name` act as hard filters.
+
+    `exe` is optional and off by default, because checking it means opening a
+    handle to the game process. Window class plus title identifies the window
+    on its own; leave `exe` unset and nothing but window metadata is read.
     """
     needle = (title or "").lower()
     best, best_score = None, -1

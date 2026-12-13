@@ -152,8 +152,7 @@ def resolve_window(args):
 
 def probe(hwnd, capture):
     import numpy as np
-    print(f"window      : hwnd={hwnd} class={winapi.window_class(hwnd)!r} "
-          f"exe={winapi.process_name(hwnd)!r}")
+    print(f"window      : hwnd={hwnd} class={winapi.window_class(hwnd)!r}")
     print(f"title       : {winapi.window_title(hwnd)!r}")
     print(f"client size : {winapi.client_size(hwnd)}  origin on screen "
           f"{winapi.client_origin_on_screen(hwnd)}")
@@ -250,7 +249,10 @@ def build_parser():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--window-title", default="LimbusCompany")
     parser.add_argument("--window-class", default="UnityWndClass")
-    parser.add_argument("--exe", default="LimbusCompany.exe")
+    parser.add_argument("--exe", default=None,
+                        help="also match the executable name; off by default "
+                             "because it opens a handle to the game process, "
+                             "which window class and title make unnecessary")
     parser.add_argument("--mode", choices=("background", "foreground"),
                         default="background",
                         help="background keeps your focus where it is (default)")
