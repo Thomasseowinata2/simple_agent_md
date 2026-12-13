@@ -1,2 +1,8 @@
-PyAutoGUI==0.9.54
+# Background capture and matching need only these two.
+# (numpy ships as an opencv-python dependency, but it is used directly.)
 opencv-python==4.13.0.92
+numpy>=2.0
+
+# Only needed for `--mode foreground`, the fallback that drives the real
+# mouse. Background mode does not import it.
+PyAutoGUI==0.9.54
